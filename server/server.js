@@ -22,7 +22,7 @@ const ROOT = __dirname;
 const netease = require('./netease.js');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const AGENT_SCRIPT = path.join(ROOT, 'agent.ps1');
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const EXPLICIT_PORT = process.env.MR_PORT || process.argv[2] || 0;
 const START_PORT = Number(EXPLICIT_PORT || 8080);
 const DISCOVERY_PORT = Number(process.env.MR_DISCOVERY_PORT || 8099);
@@ -285,6 +285,9 @@ function normalizeStatus(raw) {
   data.appName = friendlyApp(raw.sessionId);
   data.pcName = os.hostname();
   data.receivedAt = Date.now();
+  /* 「有会话」不等于「有音乐」：网易云开着但播放列表是空的，SMTC 会话照样在，
+     标题却是空的。只有真的加载了曲目（标题非空）才算有歌可显示。 */
+  data.hasTrack = !!(data.hasSession && String(data.title || '').trim());
   if (Array.isArray(data.sessions)) {
     data.sessions = data.sessions.map((s) => ({
       id: s.id,
@@ -787,6 +790,46 @@ function lanUrls(port) {
 /* 启动                                                                */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* 启动时自动让网易云带上调试端口（播放模式 / 进度控制的前提）             */
+/* ------------------------------------------------------------------ */
+
+let neteaseAutoTried = false;
+
+async function autoPrepareNetease() {
+  if (neteaseAutoTried) return;
+  neteaseAutoTried = true;
+  try {
+    if (await netease.isAvailable()) return;
+    const running = await netease.getRunningClient();
+    if (!running || !running.exe) return; /* 网易云没在运行：不去替用户启动它 */
+    if (running.hasDebugPort) {
+      /* 已经带端口启动（例如从改过的快捷方式），只是端口还没就绪：等它，绝不重复重启 */
+      for (let i = 0; i < 8; i += 1) {
+        await new Promise((r) => setTimeout(r, 800));
+        if (await netease.isAvailable()) {
+          neteaseAvailableReset();
+          return;
+        }
+      }
+      warn('网易云音乐已带调试端口启动，但端口暂时连不上；稍后可在手机上点一次模式按钮');
+      return;
+    }
+    console.log('检测到网易云音乐未启用调试端口，正在自动重启它（本次启动只做一次）…');
+    const result = await netease.restartWithCdp();
+    netease.dropChannel();
+    neteaseAvailableReset();
+    statusCache = { key: '', data: null, at: 0 };
+    if (result && result.ok) {
+      console.log('网易云音乐已带调试端口重启，播放模式与进度控制已就绪。');
+    } else {
+      warn('自动重启网易云音乐失败：' + ((result && result.error) || 'UNKNOWN'));
+    }
+  } catch (err) {
+    warn('自动启用网易云调试端口时出错：' + (err && err.message ? err.message : err));
+  }
+}
+
 let actualPort = START_PORT;
 
 /**
@@ -862,6 +905,7 @@ async function listen(index = 0) {
     startDiscovery(port);
     ensureControl();
     banner(port);
+    setTimeout(autoPrepareNetease, 600);
   });
 }
 

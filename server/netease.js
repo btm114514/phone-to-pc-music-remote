@@ -194,6 +194,30 @@ async function resolveClientExe() {
   return (await findRunningExe()) || findClientExe();
 }
 
+/**
+ * 正在运行的网易云进程信息（可执行文件 + 启动命令行），没在运行返回 null。
+ * 用来判断它是不是已经带着调试端口启动，避免工具启动时把好好的客户端再重启一遍。
+ */
+async function getRunningClient() {
+  try {
+    const script =
+      "Get-CimInstance Win32_Process -Filter \"Name='cloudmusic.exe'\" -ErrorAction SilentlyContinue " +
+      "| Select-Object -First 1 -Property ExecutablePath,CommandLine | ConvertTo-Json -Compress";
+    const { stdout } = await runPowerShell(script, 8000);
+    if (!stdout) return null;
+    const info = JSON.parse(stdout);
+    const exe = info && info.ExecutablePath ? String(info.ExecutablePath) : '';
+    const commandLine = info && info.CommandLine ? String(info.CommandLine) : '';
+    return {
+      exe,
+      commandLine,
+      hasDebugPort: /--remote-debugging-port(=|\s|$)/i.test(commandLine),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function runPowerShell(script) {
   return new Promise((resolve) => {
     execFile(
@@ -246,5 +270,6 @@ module.exports = {
   restartWithCdp,
   findClientExe,
   resolveClientExe,
+  getRunningClient,
   dropChannel,
 };

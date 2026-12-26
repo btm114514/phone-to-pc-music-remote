@@ -185,9 +185,17 @@
 
   /* ------------------------- 渲染 ------------------------- */
 
+  /* 有歌才算「正在播放」：网易云开着但播放列表是空的时，SMTC 会话还在、标题为空，
+     这种状态不能显示成正在播放的曲目（也不能推给安卓媒体卡片）。 */
+  function hasTrack(data) {
+    if (!data || !data.hasSession) return false;
+    if (typeof data.hasTrack === 'boolean') return data.hasTrack;
+    return !!String(data.title || '').trim();
+  }
+
   function applyStatus(data) {
     state.status = data;
-    const has = !!data.hasSession;
+    const has = hasTrack(data);
 
     if (data.pcName) els.pcName.textContent = data.pcName;
 
@@ -270,7 +278,7 @@
   function renderNeteaseModes(data) {
     if (!els.modeRow) return;
     const ne = (data && data.netease) || null;
-    if (!data || !data.hasSession || !ne || !ne.supported) {
+    if (!hasTrack(data) || !ne || !ne.supported) {
       els.modeRow.hidden = true;
       els.modeChips.innerHTML = '';
       els.modeChips.dataset.mode = '';
@@ -648,7 +656,7 @@
     if (!state.connected || !data) {
       payload = { active: false, connected: false };
     } else {
-      const has = !!data.hasSession;
+      const has = hasTrack(data);
       const artist = has
         ? ([data.artist, data.album].filter(Boolean).join(' · ') || data.appName || '')
         : '在电脑上打开音乐即可开始遥控';

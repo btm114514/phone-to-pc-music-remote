@@ -20,7 +20,7 @@ namespace MusicRemoteGui
     public class MainForm : Form
     {
         public const string WindowTitle = "音乐遥控器";
-        const string AppVersion = "1.3.0";
+        const string AppVersion = "1.4.0";
         const float BW = 500f;
         const float BH = 480f;
 
@@ -245,8 +245,9 @@ namespace MusicRemoteGui
             // ---------- card 2: now playing ----------
             RectangleF c2 = R(24, 298, BW - 48, 124);
             DrawCard(g, c2);
-            Txt(g, "♪  正在播放", _fSmall, 44, 309, 180, 18, ColSub);
-            if (_hasSession && _error == null && !_starting)
+            bool nowPlaying = _hasSession && _error == null && !_starting;
+            Txt(g, nowPlaying ? "♪  正在播放" : "♪  未在播放", _fSmall, 44, 309, 180, 18, ColSub);
+            if (nowPlaying)
             {
                 bool playing = string.Equals(_playState, "playing", StringComparison.OrdinalIgnoreCase);
                 TxtRight(g, playing ? "● 播放中" : "● 已暂停", _fChip, BW - 190, 309, 146, 18, playing ? ColGreen : ColAmber);
@@ -262,8 +263,8 @@ namespace MusicRemoteGui
             }
             else
             {
-                Txt(g, "电脑上还没有正在播放的音乐", _fCardEmpty, 44, 334, 412, 26, ColSub);
-                Txt(g, "在电脑上打开网易云、QQ 音乐或 Spotify 播放歌曲即可开始遥控", _fCardSub, 44, 370, 412, 18, ColMuted);
+                Txt(g, "播放列表里还没有音乐", _fCardEmpty, 44, 334, 412, 26, ColSub);
+                Txt(g, "在网易云音乐（或其他播放器）里播放一首歌，这里就会显示", _fCardSub, 44, 370, 412, 18, ColMuted);
             }
 
             // ---------- footer ----------
@@ -828,7 +829,7 @@ namespace MusicRemoteGui
                 if (st != null && st.TryGetValue("data", out dObj)) d = dObj as Dictionary<string, object>;
                 if (st != null && Bool(st, "ok") && d != null)
                 {
-                    _hasSession = Bool(d, "hasSession");
+                    _hasSession = Bool(d, "hasSession") && Str(d, "title").Trim().Length > 0;
                     _title = Str(d, "title");
                     _artist = Str(d, "artist");
                     _appName = Str(d, "appName");
