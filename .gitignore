@@ -8,6 +8,9 @@ node_modules/
 android/build/
 android/dist/*.idsig
 
+# ---- 电脑桌面程序构建产物（约 35 MB，放在 GitHub Releases）----
+dist/
+
 # ---- 签名密钥：绝不要上传 ----
 # 上传后任何人都能用它签出「同一个 App」的更新包
 android/keystore/

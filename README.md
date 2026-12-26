@@ -4,7 +4,7 @@
 
 网易云音乐额外支持**五种播放模式**（心动模式 / 列表循环 / 单曲循环 / 随机播放 / 顺序播放）和**播放进度、拖动跳转**——这两项它不通过 Windows 媒体控制上报，所以本工具改走它自己的调试端口（见第四节）。
 
-不需要在电脑上装驱动或客户端框架，只用一个 Node.js 服务和一小段 PowerShell 脚本；手机端既可以直接用浏览器打开，也可以安装配套的安卓 App——装上 App 后还能把电脑正在播放的歌同步到**安卓系统自带的媒体控制中心**（通知栏 / 锁屏 / 控制中心的媒体卡片），不用解锁、不用打开 App 就能切歌。
+不需要在电脑上装驱动或客户端框架：电脑端是一个带界面的桌面程序（也支持命令行方式运行），背后是一个 Node.js 服务和一小段 PowerShell 脚本；手机端既可以直接用浏览器打开，也可以安装配套的安卓 App——装上 App 后还能把电脑正在播放的歌同步到**安卓系统自带的媒体控制中心**（通知栏 / 锁屏 / 控制中心的媒体卡片），不用解锁、不用打开 App 就能切歌。
 
 > **关于作者**：本项目的代码由 AI 编程助手（DeepSeek Harness）编写，作者负责提出需求、在真实电脑/手机上测试与发布。所以你能看到比较一致的注释和命名，也可能会碰到一些「机器味」的取舍；发现问题欢迎提 issue。
 
@@ -12,12 +12,15 @@
 
 ## 效果
 
-- 电脑端：双击 `server\start.bat`，控制台打印出手机访问地址
+- 电脑端（v1.3.0 起）：双击 `dist\MusicRemote.exe`，出现**带界面的桌面程序**——自动启动服务、显示手机访问地址和正在播放的歌，可一键复制地址、一键打开网页；关闭窗口后藏到系统托盘继续运行（不再有碍事的黑窗口）
+- 也仍可沿用命令行：双击 `server\start.bat`，控制台打印出手机访问地址
 - 手机端：浏览器打开该地址（或安装 `music-remote-1.2.0.apk`），即刻出现遥控界面
 - 安卓 App（v1.1.0 起）：把电脑上的播放状态同步到**系统媒体控制中心**——通知栏、锁屏、控制中心的媒体卡片，以及蓝牙耳机按键都能 播放 / 暂停、上一首、下一首
 - 支持电脑上**任何接入 Windows 媒体控制（SMTC）的播放器**：网易云音乐、QQ 音乐、酷狗、Spotify、Groove、PotPlayer、Chrome / Edge 里的网页音乐等
 
 **安卓安装包**：[下载 music-remote-1.2.0.apk](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.2.0/music-remote-1.2.0.apk)（74 KB）· 全部版本见 [Releases](https://github.com/btm114514/phone-to-pc-music-remote/releases)
+
+**电脑桌面程序（v1.3.0 起）**：[下载 MusicRemote.exe](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.3.0/MusicRemote.exe)（约 34 MB，单文件，已内置 Node.js 运行时，无需另装）
 
 > 整个目录可以随意搬走，放在含中文的路径下也能正常构建 APK（构建脚本会自动换到英文临时目录）。
 
@@ -51,6 +54,13 @@
 │  ├─ res/                      布局、样式、图标
 │  ├─ build.ps1                 手工构建 APK 的脚本（不需要 Gradle / Android Studio）
 │  └─ dist/music-remote-1.2.0.apk   已构建好的安装包
+├─ gui/                         电脑桌面程序源码（C# WinForms，v1.3.0 起）
+│  ├─ Program.cs                入口：解压运行时、单实例、启动主窗体
+│  ├─ MainForm.cs               主界面（全部自绘）+ 系统托盘 + 服务生命周期
+│  ├─ app.manifest               高 DPI 感知声明（PerMonitorV2）
+│  └─ build.ps1                 把 server/、tools/cdp.js、node.exe 打进一个 exe
+├─ dist/MusicRemote.exe         已构建好的桌面程序（约 35 MB，构建产物，不提交进 git）
+├─ docs/                        截图、图标素材（含宣传用图标 / 封面）
 └─ tools/                       构建工具与辅助脚本
    ├─ sdk/                      精简 Android SDK（aapt2 / d8 / zipalign / apksigner）
    ├─ cdp.js                    Chrome DevTools 协议客户端（零依赖，控制网易云界面）
@@ -63,13 +73,31 @@
 
 ## 一、电脑端：启动服务
 
+### 方式 A：桌面程序 MusicRemote.exe（推荐，v1.3.0 起）
+
+双击 `dist\MusicRemote.exe` 即可，**不需要另装 Node.js**（运行时会随程序一起解压出来）。界面长这样：
+
+![桌面程序 MusicRemote.exe](docs/gui-desktop.png)
+
+- 自动静默启动服务（不弹黑窗口），卡片上直接显示**手机访问地址**，比如 `http://192.168.1.100:8081`；
+- 点「**复制地址**」把地址发到手机，或点「**打开网页**」在本机浏览器里预览遥控页；
+- 实时显示电脑上正在播放的歌（歌名 / 歌手 / 播放器）；
+- 点窗口右上角 ✕ 只是**藏进系统托盘**（可能收在任务栏右下角的 `^` 里），服务继续运行，手机上照常能控；托盘图标点一下或双击可重新打开窗口，右键有「显示主窗口 / 复制手机地址 / 打开遥控网页 / 退出程序」；
+- 界面右下角有「**重启服务**」和「**退出程序**」（退出会一并结束后台服务，端口随之释放）。
+
+首次启动时 Windows 仍可能弹出防火墙提示（这次问的是 `node.exe` / MusicRemote 的网络访问），请勾选「专用网络」并点击「允许访问」。**这一步必须允许**，否则手机连不上。
+
+> 程序运行时会在 `%LOCALAPPDATA%\MusicRemote\` 下存放解压出来的运行文件（node.exe 与 server 脚本），不需要时删掉这个文件夹即可，下次启动会自动重新解压。再次双击 MusicRemote.exe 不会开第二个实例，而是把已有窗口叫到前面。
+
+### 方式 B：命令行启动（原方式，仍然保留）
+
 1. 双击 `server\start.bat`。
 2. 首次运行 Windows 会弹出防火墙提示，请勾选「专用网络」并点击「允许访问」。**这一步必须允许**，否则手机连不上。
 3. 控制台会打印类似下面的内容：
 
    ```
    ──────────────────────────────────────────
-     电脑音乐遥控器  v1.2.0
+     电脑音乐遥控器  v1.3.0
    ──────────────────────────────────────────
 
      手机与电脑连上同一个 Wi-Fi 后，用手机浏览器打开：
@@ -82,7 +110,7 @@
 
 4. 保持这个窗口开着（最小化即可）。关闭窗口 = 停止服务。
 
-> 想开机自动启动：按 `Win + R` 输入 `shell:startup`，把 `start.bat` 的快捷方式放进打开的文件夹即可（建议设为「最小化」运行）。
+> 想开机自动启动：按 `Win + R` 输入 `shell:startup`，把 `MusicRemote.exe`（或 `start.bat`）的快捷方式放进打开的文件夹即可。
 
 ### 关于 Node.js
 
@@ -270,6 +298,18 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 依赖：JDK（含 `javac`、`keytool`）与 `tools\sdk`（`build-tools` + `platforms\android-35`）。
 
+### 重新构建桌面程序 MusicRemote.exe
+
+`gui\` 里是 C# WinForms 源码（`Program.cs`、`MainForm.cs`、`app.manifest`），只用 .NET Framework 4.x 自带的 `csc.exe`（Windows 10/11 自带，无需装 Visual Studio），打包脚本会把 `server\`、`tools\cdp.js`、`node.exe` 和图标一起塞进一个单文件 exe：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File gui\build.ps1
+```
+
+产物：`dist\MusicRemote.exe`（约 35 MB，其中绝大部分是内置的 node.exe）。脚本按「`PATH` → `server\runtime\node.exe` → `server\bin\node.exe` → `tools\node\node.exe` → 已装的 Node.js」顺序找 node.exe；`dist\` 不提交进 git（构建产物太大），GitHub Releases 里提供下好的 exe。
+
+实现要点：exe 内嵌 `payload.zip`，首次运行解压到 `%LOCALAPPDATA%\MusicRemote\`；用 `CreateNoWindow` 启动 node（不弹黑窗口）并把输出重定向后丢弃，退出时结束整个进程树；单实例（有名 Mutex，第二次启动只唤出已有窗口）；系统托盘用 `NotifyIcon`；界面全部自绘（圆角卡片、渐变、自绘按钮/进度条），不依赖任何第三方控件库，并用 `PerMonitorV2` 高 DPI 感知声明保证在缩放屏上清晰。
+
 ---
 
 ## 八、技术实现简述
@@ -295,6 +335,7 @@ Windows 媒体控制（SMTC）+ 系统音量      网易云音乐 CEF 渲染进�
 - 手机端页面断线时连续两次失败才提示「连接断开」，避免滑动操作时误报。
 - 服务每 25 秒给 `agent.ps1` 发一次心跳；万一服务被强制关掉（直接关黑窗口），代理在 90 秒内收不到请求会自己退出，不会留下孤儿进程。
 - 封面在状态响应里只给一个 `artKey`，图片本身由服务端预取并缓存；手机端如果比预取更快来要图，服务端会等预取完成再返回，而不是先回 404 让页面退回占位图。
+- 电脑端桌面程序（`gui\MainForm.cs`）是一个 C# WinForms 单文件 exe：启动时解压内嵌的 node 运行时并拉起 `server.js`，之后轮询 `http://127.0.0.1:<端口>/api/info` 取手机地址、取 `/api/status` 显示正在播放的歌；「复制地址」写入剪贴板，「打开网页」交给系统默认浏览器。
 
 ---
 
