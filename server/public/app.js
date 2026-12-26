@@ -165,6 +165,7 @@
     if (!ok) {
       els.bannerText.textContent = ERROR_TEXT[code] || '与电脑的连接已断开';
       setDisabled(true);
+      pushMediaState(null);
     } else {
       setDisabled(false);
     }
@@ -227,6 +228,7 @@
 
     renderVolume(data);
     renderNeteaseModes(data);
+    pushMediaState(data);
   }
 
   /* ------------------------- 网易云播放模式 ------------------------- */
@@ -627,6 +629,54 @@
     poll(true);
     setTimeout(() => poll(true), 400);
   });
+
+  /* ------------------------- 安卓系统媒体控制中心 ------------------------- */
+
+  /* 把「电脑上正在播放什么」推给安卓 App 的原生层。
+     原生层据此更新 MediaSession：手机下拉通知栏 / 锁屏 / 控制中心的媒体卡片就会
+     显示这首曲子，并可以直接播放、暂停、上一首、下一首（蓝牙耳机按键同样生效）。
+     浏览器里没有 MusicRemoteNative 这个桥，函数直接返回。 */
+  function pushMediaState(data) {
+    const nat = window.MusicRemoteNative;
+    if (!nat || typeof nat.updateMedia !== 'function') return;
+
+    let payload;
+    if (!state.connected || !data) {
+      payload = { active: false, connected: false };
+    } else {
+      const has = !!data.hasSession;
+      const artist = has
+        ? ([data.artist, data.album].filter(Boolean).join(' · ') || data.appName || '')
+        : '在电脑上打开音乐即可开始遥控';
+      payload = {
+        active: has,
+        connected: true,
+        title: has ? (data.title || '未知曲目') : '未在播放',
+        artist: artist,
+        appName: data.appName || '',
+        pcName: data.pcName || '',
+        playing: has && data.status === 'playing',
+        durationMs: Number(data.durationMs) || 0,
+        positionMs: Number(data.positionMs) || 0,
+        rate: Number(data.rate) || 1,
+        artKey: has ? (data.artKey || '') : '',
+        artUrl: has && data.artKey
+          ? '/api/art?key=' + encodeURIComponent(data.artKey) + '&session=' + encodeURIComponent(data.sessionId || '')
+          : '',
+        sessionId: state.sessionId || data.sessionId || '',
+      };
+    }
+    try {
+      nat.updateMedia(JSON.stringify(payload));
+    } catch (e) {
+      /* 原生层出错不能影响网页本身 */
+    }
+  }
+
+  /* 原生层从通知栏 / 锁屏发出播放指令后，调用它让网页马上刷新一次状态。 */
+  window.__mediaRefresh = function () {
+    poll(true);
+  };
 
   if (typeof window.MusicRemoteNative !== 'undefined') {
     els.settingsBtn.hidden = false;

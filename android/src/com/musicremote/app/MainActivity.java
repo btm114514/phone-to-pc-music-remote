@@ -1,7 +1,10 @@
 package com.musicremote.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
@@ -21,11 +24,13 @@ public class MainActivity extends Activity {
 
     public static final String EXTRA_SERVER = "server";
     private static final String TAG = "MusicRemote";
+    private static final int REQ_NOTIFY = 1001;
 
     private WebView webView;
     private LinearLayout errorPanel;
     private TextView errorDetail;
     private String server;
+    private MediaControls mediaControls;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,6 +67,22 @@ public class MainActivity extends Activity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.addJavascriptInterface(new Bridge(), "MusicRemoteNative");
 
+        /* 手机系统媒体控制中心：通知栏 / 锁屏 / 控制中心的媒体卡片 */
+        mediaControls = new MediaControls(this, new MediaControls.Host() {
+            @Override
+            public String baseUrl() {
+                return server == null ? null : Prefs.baseUrl(server);
+            }
+
+            @Override
+            public void requestMediaRefresh() {
+                if (webView != null) {
+                    webView.evaluateJavascript("window.__mediaRefresh && window.__mediaRefresh()", null);
+                }
+            }
+        });
+        askNotificationPermission();
+
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -92,6 +113,14 @@ public class MainActivity extends Activity {
         });
 
         load();
+    }
+
+    /** Android 13 起，发通知（包括媒体卡片）需要用户授权。 */
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        }
     }
 
     private void load() {
@@ -128,6 +157,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (mediaControls != null) {
+            mediaControls.release();
+            mediaControls = null;
+        }
         if (webView != null) {
             try {
                 webView.loadUrl("about:blank");
@@ -141,8 +174,15 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    /** 提供给网页里的「切换电脑」按钮调用。 */
+    /** 提供给网页里的「切换电脑」按钮和媒体状态推送调用。 */
     private class Bridge {
+        /** 网页每次刷新到电脑的播放状态都会调用，用来更新系统媒体控制中心。 */
+        @JavascriptInterface
+        public void updateMedia(String json) {
+            MediaControls controls = mediaControls;
+            if (controls != null) controls.updateMedia(json);
+        }
+
         @JavascriptInterface
         public void switchServer() {
             runOnUiThread(new Runnable() {
