@@ -12,7 +12,7 @@
 
 ## 效果
 
-- 电脑端（v1.3.0 起）：双击 `dist\MusicRemote.exe`，出现**带界面的桌面程序**——自动启动服务、显示手机访问地址和正在播放的歌，可一键复制地址、一键打开网页；关闭窗口后藏到系统托盘继续运行（不再有碍事的黑窗口）。v1.4.0 起，启动工具时会自动让网易云音乐带上调试端口（见第四节）
+- 电脑端（v1.3.0 起）：双击 `dist\MusicRemote.exe`，出现**带界面的桌面程序**——自动启动服务、显示手机访问地址和正在播放的歌，可一键复制地址、一键打开网页；关闭窗口后藏到系统托盘继续运行（不再有碍事的黑窗口）。v1.4.0 起，启动工具时会自动让网易云音乐带上调试端口（见第四节）；v1.4.1 起，**即使某些版本的网易云没有向 Windows 注册播放会话，也能从它自己的界面读出歌名/歌手/进度并控制播放**（见第四节「不注册 SMTC 的网易云版本」）
 - 也仍可沿用命令行：双击 `server\start.bat`，控制台打印出手机访问地址
 - 手机端：浏览器打开该地址（或安装 `music-remote-1.2.0.apk`），即刻出现遥控界面
 - 安卓 App（v1.1.0 起）：把电脑上的播放状态同步到**系统媒体控制中心**——通知栏、锁屏、控制中心的媒体卡片，以及蓝牙耳机按键都能 播放 / 暂停、上一首、下一首
@@ -20,7 +20,7 @@
 
 **安卓安装包**：[下载 music-remote-1.2.0.apk](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.2.0/music-remote-1.2.0.apk)（74 KB）· 全部版本见 [Releases](https://github.com/btm114514/phone-to-pc-music-remote/releases)
 
-**电脑桌面程序（v1.4.0 起）**：[下载 MusicRemote.exe](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.4.0/MusicRemote.exe)（约 34 MB，单文件，已内置 Node.js 运行时，无需另装）
+**电脑桌面程序（v1.4.1 起）**：[下载 MusicRemote.exe](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.4.1/MusicRemote.exe)（约 34 MB，单文件，已内置 Node.js 运行时，无需另装）
 
 > 整个目录可以随意搬走，放在含中文的路径下也能正常构建 APK（构建脚本会自动换到英文临时目录）。
 
@@ -97,7 +97,7 @@
 
    ```
    ──────────────────────────────────────────
-     电脑音乐遥控器  v1.4.0
+  电脑音乐遥控器  v1.4.1
    ──────────────────────────────────────────
 
      手机与电脑连上同一个 Wi-Fi 后，用手机浏览器打开：
@@ -215,6 +215,17 @@ App 把网页装进了 WebView 外壳，功能与浏览器方式一致，另外�
 - 调试端口只监听本机（`127.0.0.1`），不对外网开放；不想用这个功能，正常启动网易云即可，界面会自动隐藏播放模式行。
 - 网络或客户端偶尔卡顿时，按钮可能短暂变暗并显示「同步中…」，几秒后自动恢复，不会把按钮整行收走。
 - 换端口：设环境变量 `MR_CDP_PORT`；网易云装在别处：设 `MR_NETEASE_EXE`。
+
+### 不注册 SMTC 的网易云版本（v1.4.1 起）
+
+部分新版网易云（例如 3.1.46）正在播放时也不向 Windows 的 SMTC 注册会话——系统音量键面板里看不到它，本工具原来就会显示「未在播放 / 没有正在播放的音乐」。v1.4.1 起多了一条**回退路径**：
+
+- **什么时候启用**：只有当 Windows 的 SMTC 里**一个会话都没有**、同时网易云的调试端口（9222）可用、且页面上的播放条里确实有歌名时才启用。只要 SMTC 里有会话（其他播放器或老版网易云），仍然走原来的 SMTC 路径，行为不变。
+- **读什么**：从网易云窗口底部的迷你播放条读歌名（`[data-testid="tid_minibar_title"] .main-title`）、歌手（`.author`）、播放状态（页面上显示的是暂停图标即正在播放，播放图标即已暂停；没有图标时按按钮的 title / aria-label 文字判断）、进度（`[aria-label="播放进度调节"]` 的时间文字，读不到时用下方 `input[type=range]` 的 `aria-valuetext` / `value` 与 `max` 兜底）。没有歌名时不伪造状态，照旧显示未在播放。
+- **状态长什么样**：`/api/status` 里 `hasSession: true`、`hasTrack: true`、`sessionId: "netease-cdp"`、`appName: "网易云音乐"`，歌名/歌手/`status`/`positionMs`/`durationMs` 实时更新，`seekSource: "netease"`，`netease.fallback: true`。封面取自播放条左上的小图（CDN 的 200×200 版本）。电脑端 GUI 和手机网页/App 都按普通播放会话显示。
+- **怎么控制**：`/api/action` 的 `play`、`pause`、`toggle`、`next`、`prev`、`stop`、`seek` 在 SMTC 报「没有会话」时改点网易云页面上的按钮（当前图标本身不可用，用按钮的 `title` / `aria-label` 判断；`next`/`prev` 点 `.cmd-icon-next` / `.cmd-icon-pre`）。`toggle` 按当前状态取反；已经处于目标状态（比如正在播放时又点播放）会直接返回 `already: true`，不会误点成暂停。`seek` 先拖动页面进度条，失败再用区间控件的值兜底，并用 `positionMs` 校验；不合法或没生效会返回明确错误（如 `BAD_VALUE`、`NETEASE_ACTION_FAILED`）。
+- **失效时**：网易云被关闭、调试端口不可用或页面结构对不上时，回退路径会自动放弃，接口回到原来的「没有会话」状态（`hasSession: false`、`hasTrack: false`），不会崩溃也不会误报；此时对播放控制会返回 `409 NO_SESSION`。
+- **改了哪里**：`server/netease.js`（`READ_PLAYER`、`getPlayback`、`control`、`seek`、`setMode`）、`server/server.js`（`attachNeteaseFallback`、`neteaseActionFallback`、`handleAction` / `handleArt` 的回退分支）。
 - 命令行自检（电脑上）：
 
   ```powershell
@@ -249,6 +260,7 @@ App 把网页装进了 WebView 外壳，功能与浏览器方式一致，另外�
 - 先让播放器开始播放（处于暂停且从未播放过的播放器，Windows 也不会把它当作活动会话）；
 - 播放器需要支持 Windows 媒体控制。老版本播放器（如千千静听、部分旧版 Foobar2000）不支持，可用 `Win + N` 面板验证：按音量键弹出的媒体面板里能看到该播放器即可。
 - 网易云音乐开着但播放列表里没有音乐（没有加载任何曲目）时也会这样：在网易云里播放任意一首歌，或先点开一个歌单让播放列表有内容，再回来查看。
+- v1.4.1 起，对于「正在播放却不注册 SMTC 会话」的新版网易云会自动改从它自己的页面读取并控制；若仍显示未在播放，请看第四节「不注册 SMTC 的网易云版本」确认调试端口是否可用。
 
 **自动发现找不到电脑**
 - 直接手动输入地址，绕过发现；

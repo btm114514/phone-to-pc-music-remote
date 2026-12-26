@@ -20,7 +20,7 @@ namespace MusicRemoteGui
     public class MainForm : Form
     {
         public const string WindowTitle = "音乐遥控器";
-        const string AppVersion = "1.4.0";
+        const string AppVersion = "1.4.1";
         const float BW = 500f;
         const float BH = 480f;
 

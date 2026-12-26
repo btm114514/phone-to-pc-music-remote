@@ -16,13 +16,14 @@ const os = require('os');
 const net = require('net');
 const dgram = require('dgram');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 
 const ROOT = __dirname;
 const netease = require('./netease.js');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const AGENT_SCRIPT = path.join(ROOT, 'agent.ps1');
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const EXPLICIT_PORT = process.env.MR_PORT || process.argv[2] || 0;
 const START_PORT = Number(EXPLICIT_PORT || 8080);
 const DISCOVERY_PORT = Number(process.env.MR_DISCOVERY_PORT || 8099);
@@ -317,6 +318,8 @@ async function getStatus(force, sessionId) {
     }
     const data = normalizeStatus(res);
     await attachNetease(data);
+    /* SMTC 里一个会话都没有时，才用网易云页面上的迷你播放条当「当前曲目」 */
+    if (!data.hasSession) await attachNeteaseFallback(data);
     statusCache = { key, data, at: Date.now() };
     if (data.hasSession && data.artKey) ensureArt(data);
     return data;
@@ -423,6 +426,158 @@ function neteaseAvailableReset() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 网易云页面回退（SMTC 无会话时）：把迷你播放条当成当前曲目             */
+/* ------------------------------------------------------------------ */
+
+const NETEASE_FALLBACK_ID = 'netease-cdp';
+const NETEASE_FALLBACK_ACTIONS = new Set(['play', 'pause', 'toggle', 'next', 'prev', 'stop', 'seek']);
+let neArt = { key: '', url: '', at: 0 };
+
+function neArtKey(title, artist) {
+  return crypto.createHash('md5').update('netease-cdp|' + title + '|' + artist).digest('hex');
+}
+
+/**
+ * 拉网易云 CDN 上的封面（播放条左上角那张 40x40 的小封面）。
+ * 取不到就安静地放弃，页面会自然退回占位图。
+ */
+function fetchNeteaseArt(key, url) {
+  if (artCache.has(key)) return Promise.resolve(key);
+  if (artPromises.has(key)) return artPromises.get(key);
+  const promise = new Promise((resolve) => {
+    let done = false;
+    const finish = (buf) => {
+      if (done) return;
+      done = true;
+      if (buf && buf.length > 200 && buf.length < 4 * 1024 * 1024) {
+        artCache.set(key, { mime: sniffMime(buf), buf, at: Date.now() });
+        if (artCache.size > ART_LIMIT) {
+          const oldest = [...artCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+          if (oldest) artCache.delete(oldest[0]);
+        }
+        resolve(key);
+      } else {
+        resolve(null);
+      }
+    };
+    try {
+      const mod = /^https:/i.test(url) ? require('https') : require('http');
+      const req = mod.get(url, {
+        timeout: 6000,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) MusicRemote/' + VERSION,
+          Referer: 'https://music.163.com/',
+        },
+      }, (res) => {
+        if (res.statusCode !== 200) { res.resume(); return finish(null); }
+        const chunks = [];
+        let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > 4 * 1024 * 1024) { try { res.destroy(); } catch {} finish(null); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => finish(Buffer.concat(chunks)));
+        res.on('error', () => finish(null));
+      });
+      req.on('timeout', () => { try { req.destroy(); } catch {} finish(null); });
+      req.on('error', () => finish(null));
+    } catch {
+      finish(null);
+    }
+  }).finally(() => artPromises.delete(key));
+  artPromises.set(key, promise);
+  return promise;
+}
+
+/**
+ * 有些网易云版本（如 3.1.46）不向 Windows 的 SMTC 注册播放会话。
+ * 只有当 SMTC 里一个会话都没有、并且网易云调试端口（9222）可用时，
+ * 才从网易云页面上的迷你播放条读歌名 / 歌手 / 播放状态 / 进度，
+ * 拼成和 SMTC 会话同形的状态给上层（GUI、手机页）用。
+ * SMTC 有会话时本函数直接返回，不会抢原生播放器 / 浏览器的状态。
+ */
+async function attachNeteaseFallback(data) {
+  if (!data || data.hasSession) return data;
+  if (!(await neteaseAvailable())) return data;
+
+  let pb;
+  let mode = null;
+  try {
+    const out = await withTimeout(Promise.all([
+      netease.getPlayback(),
+      netease.getMode().catch(() => null),
+    ]), 5000);
+    pb = out[0];
+    mode = out[1];
+  } catch (err) {
+    netease.dropChannel();
+    neteaseAvailableReset();
+    return data;
+  }
+  /* 页面里读不到歌名就不算有曲目：宁可显示未在播放，也不伪造状态 */
+  if (!pb || !pb.hasTrack) return data;
+
+  const status = pb.status === 'playing' ? 'playing' : 'paused';
+  const durationMs = Math.max(0, Number(pb.durationMs) || 0);
+  data.hasSession = true;
+  data.sessionId = NETEASE_FALLBACK_ID;
+  data.app = NETEASE_FALLBACK_ID;
+  data.appName = '网易云音乐';
+  data.title = pb.title;
+  data.artist = pb.artist || '';
+  data.album = '';
+  data.status = status;
+  data.positionMs = Math.max(0, Number(pb.positionMs) || 0);
+  data.durationMs = durationMs;
+  data.rate = 1;
+  data.canSeek = durationMs > 0;
+  data.canNext = true;
+  data.canPrev = true;
+  data.canPlay = true;
+  data.canPause = true;
+  data.canStop = true;
+  data.canToggle = true;
+  data.canShuffle = false;
+  data.canRepeat = false;
+  data.shuffle = false;
+  data.repeat = 'none';
+  data.seekSource = 'netease';
+  data.hasTrack = true;
+  data.source = NETEASE_FALLBACK_ID;
+  data.sessions = [{
+    id: NETEASE_FALLBACK_ID,
+    status,
+    appName: '网易云音乐',
+    title: pb.title,
+    artist: pb.artist || '',
+  }];
+
+  const ne = { supported: true, available: true, fallback: true, modes: netease.MODES };
+  if (mode && mode.mode) {
+    ne.mode = mode.mode;
+    ne.modeTitle = mode.title || netease.MODES[mode.mode] || '';
+    neGood = { at: Date.now(), mode: mode.mode, modeTitle: ne.modeTitle };
+  } else if (neGood.mode) {
+    ne.mode = neGood.mode;
+    ne.modeTitle = neGood.modeTitle;
+  }
+  if (durationMs > 0) {
+    ne.positionMs = data.positionMs;
+    ne.durationMs = durationMs;
+  }
+  data.netease = ne;
+
+  /* 封面：来自网易云 CDN 的小图，按「歌名|歌手」生成 key 异步预取 */
+  if (pb.artUrl && /^https?:\/\//i.test(pb.artUrl)) {
+    const key = neArtKey(data.title, data.artist);
+    neArt = { key, url: pb.artUrl, at: Date.now() };
+    data.artKey = key;
+  }
+  return data;
+}
+
+/* ------------------------------------------------------------------ */
 /* 封面图                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -466,6 +621,10 @@ function fetchArt(key, sessionId) {
 function ensureArt(status) {
   if (!status || !status.artKey) return;
   if (artCache.has(status.artKey)) return;
+  if (status.sessionId === NETEASE_FALLBACK_ID) {
+    if (neArt.key === status.artKey && neArt.url) fetchNeteaseArt(status.artKey, neArt.url);
+    return;
+  }
   fetchArt(status.artKey, status.sessionId);
 }
 
@@ -553,6 +712,60 @@ const ACTIONS = new Set([
   'volume', 'volumeUp', 'volumeDown', 'mute', 'shuffle', 'repeat',
 ]);
 
+/**
+ * /api/action 的网易云页面回退：SMTC 说没有会话时，
+ * 对播放控制类动作改用网易云页面上的按钮 / 进度条执行。
+ * 返回 null 表示这个动作不归网易云管（音量、随机、循环或其它播放器的会话）。
+ */
+async function neteaseActionFallback(action, body) {
+  if (!NETEASE_FALLBACK_ACTIONS.has(action)) return null;
+  const sid = String(body.sessionId || '');
+  /* 用户明确选的是别的播放器会话：不要偷偷去点网易云 */
+  if (sid && sid !== NETEASE_FALLBACK_ID) return null;
+  if (!(await neteaseAvailable())) return null;
+  try {
+    if (action === 'seek') {
+      const value = Number(body.value);
+      if (!Number.isFinite(value) || value < 0) {
+        return { status: 400, payload: { ok: false, code: 'BAD_VALUE' } };
+      }
+      const progress = await netease.getProgress();
+      const dur = (progress && Number(progress.durationMs)) || 0;
+      if (!(dur > 0)) {
+        return { status: 503, payload: { ok: false, code: 'NETEASE_SEEK_UNAVAILABLE' } };
+      }
+      if (value > dur + 1000) {
+        return { status: 400, payload: { ok: false, code: 'BAD_VALUE' } };
+      }
+      const out = await netease.seek(Math.min(1, value / dur));
+      return {
+        status: 200,
+        payload: {
+          ok: true,
+          data: {
+            action,
+            seekSource: 'netease',
+            positionMs: out.positionMs,
+            durationMs: out.durationMs,
+            text: out.text,
+          },
+        },
+      };
+    }
+    const out = await netease.control(action);
+    return { status: 200, payload: { ok: true, data: out } };
+  } catch (err) {
+    netease.dropChannel();
+    neteaseAvailableReset();
+    return {
+      status: 503,
+      payload: { ok: false, code: 'NETEASE_ACTION_FAILED', error: err.message },
+    };
+  } finally {
+    statusCache = { key: '', data: null, at: 0 };
+  }
+}
+
 async function handleAction(req, res) {
   let body;
   try {
@@ -575,6 +788,19 @@ async function handleAction(req, res) {
   try {
     const result = await agentRequest(payload, 8000);
     statusCache = { key: '', data: null, at: 0 };
+    if (result && result.ok === false) {
+      if (result.code === 'NO_SESSION') {
+        const fb = await neteaseActionFallback(action, body);
+        if (fb) {
+          sendJson(res, fb.status, fb.payload);
+          return;
+        }
+        sendJson(res, 409, { ok: false, code: 'NO_SESSION' });
+        return;
+      }
+      sendJson(res, 400, { ok: false, code: result.code || 'ACTION_FAILED', error: result.error || '' });
+      return;
+    }
     const sid = body.sessionId || '';
     const refresh = { cmd: 'status' };
     if (sid) refresh.sessionId = sid;
@@ -610,8 +836,15 @@ async function handleArt(res, url) {
   if (!entry && key) {
     const cached = statusCache.data && statusCache.data.artKey === key ? statusCache.data.sessionId : '';
     const sessionId = url.searchParams.get('session') || cached || '';
-    const storedKey = await fetchArt(key, sessionId);
-    entry = artCache.get(storedKey || key) || artCache.get(key);
+    /* 网易云页面回退的封面：直接向网易云 CDN 拉 */
+    if (neArt.key === key && neArt.url) {
+      const storedKey = await fetchNeteaseArt(key, neArt.url);
+      entry = artCache.get(storedKey || key) || artCache.get(key);
+    }
+    if (!entry && sessionId !== NETEASE_FALLBACK_ID) {
+      const storedKey = await fetchArt(key, sessionId);
+      entry = artCache.get(storedKey || key) || artCache.get(key);
+    }
   }
 
   if (!entry) {
