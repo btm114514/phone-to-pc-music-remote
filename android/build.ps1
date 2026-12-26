@@ -73,8 +73,8 @@ foreach ($d in @($build, $genDir, $classesDir, $dexDir, $distDir, $ksDir)) {
 }
 if (Test-Path $ks) { Copy-Item $ks $stageKs -Force }
 
-$versionName = '1.1.0'
-$versionCode = 2
+$versionName = '1.2.0'
+$versionCode = 3
 $minSdk = 23
 $targetSdk = 34
 

@@ -2,10 +2,14 @@ package com.musicremote.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
@@ -18,6 +22,8 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import org.json.JSONObject;
 
 /** 遥控页面：把手机端网页装进 WebView。 */
 public class MainActivity extends Activity {
@@ -123,6 +129,70 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean notificationsGranted() {
+        return Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean notificationsEnabled() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        return nm != null && nm.areNotificationsEnabled();
+    }
+
+    /**
+     * 给网页用的诊断信息（JSON 字符串）。
+     * granted：POST_NOTIFICATIONS 运行时权限；enabled：系统「允许通知」总开关。
+     * 有些系统（如 HyperOS）默认把总开关关掉、也不会弹权限对话框，
+     * 这时网页会显示一条提示，点「去开启」直接跳到本 App 的通知设置页。
+     */
+    private String mediaDiagnosticsJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("granted", notificationsGranted());
+            o.put("enabled", notificationsEnabled());
+            o.put("sdk", Build.VERSION.SDK_INT);
+            o.put("error", mediaControls == null ? "" : mediaControls.lastError());
+        } catch (Exception ignored) {
+            /* ignore */
+        }
+        return o.toString();
+    }
+
+    private void openNotificationSettingsUi() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception ignored) {
+                /* ignore */
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        /* 用户可能刚从系统设置里打开通知：回来时让网页刷新一下提示条和媒体状态 */
+        if (webView != null) {
+            webView.evaluateJavascript("window.__mediaPermission && window.__mediaPermission()", null);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_NOTIFY || webView == null) return;
+        webView.evaluateJavascript("window.__mediaPermission && window.__mediaPermission()", null);
+        if (notificationsGranted()) {
+            webView.evaluateJavascript("window.__mediaRefresh && window.__mediaRefresh()", null);
+        }
+    }
+
     private void load() {
         String url = Prefs.baseUrl(server);
         errorPanel.setVisibility(View.GONE);
@@ -181,6 +251,34 @@ public class MainActivity extends Activity {
         public void updateMedia(String json) {
             MediaControls controls = mediaControls;
             if (controls != null) controls.updateMedia(json);
+        }
+
+        /** 网页每次刷新状态时顺便问一下：通知权限 / 通知总开关 / 最近一次发送失败的原因。 */
+        @JavascriptInterface
+        public String getMediaDiagnostics() {
+            return mediaDiagnosticsJson();
+        }
+
+        /** 网页提示条上的「去开启」：跳到本 App 的系统通知设置页。 */
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    openNotificationSettingsUi();
+                }
+            });
+        }
+
+        /** 还没弹过权限对话框时，由用户点按触发重新申请。 */
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    askNotificationPermission();
+                }
+            });
         }
 
         @JavascriptInterface

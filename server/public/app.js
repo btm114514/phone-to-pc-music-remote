@@ -12,6 +12,9 @@
     banner: $('banner'),
     bannerText: $('bannerText'),
     retryBtn: $('retryBtn'),
+    mediaBanner: $('mediaBanner'),
+    mediaBannerText: $('mediaBannerText'),
+    mediaBannerBtn: $('mediaBannerBtn'),
     settingsBtn: $('settingsBtn'),
     artImg: $('artImg'),
     artFallback: $('artFallback'),
@@ -229,6 +232,7 @@
     renderVolume(data);
     renderNeteaseModes(data);
     pushMediaState(data);
+    refreshMediaBanner();
   }
 
   /* ------------------------- 网易云播放模式 ------------------------- */
@@ -678,12 +682,55 @@
     poll(true);
   };
 
+  /* 安卓 App：检查系统通知权限 / 通知总开关 / 最近一次通知发送失败的原因。
+     HyperOS 等系统上，「允许通知」总开关没开时系统不一定弹权限对话框，
+     而是直接把通知静默丢掉 —— 媒体卡片自然也就不会出现。
+     这里把状态显示成一条提示，点「去开启」跳到本 App 的系统通知设置页。 */
+  function refreshMediaBanner() {
+    const nat = window.MusicRemoteNative;
+    if (!els.mediaBanner || !nat || typeof nat.getMediaDiagnostics !== 'function') {
+      if (els.mediaBanner) els.mediaBanner.hidden = true;
+      return;
+    }
+    let diag = null;
+    try {
+      const raw = nat.getMediaDiagnostics();
+      diag = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch (e) {
+      diag = null;
+    }
+    if (!diag) return;
+
+    let text = '';
+    if (!diag.granted) text = '系统媒体卡片：还没允许本 App 发送通知';
+    else if (!diag.enabled) text = '系统媒体卡片：通知被系统关闭了，点这里开启';
+    else if (diag.error) text = '系统媒体卡片：通知发送失败（' + diag.error + '）';
+
+    els.mediaBanner.hidden = !text;
+    if (text) els.mediaBannerText.textContent = text;
+  }
+  window.__mediaPermission = refreshMediaBanner;
+
   if (typeof window.MusicRemoteNative !== 'undefined') {
     els.settingsBtn.hidden = false;
     els.footerHint.textContent = '安卓 App';
     els.settingsBtn.addEventListener('click', () => {
       try { window.MusicRemoteNative.switchServer(); } catch (e) { /* ignore */ }
     });
+
+    els.mediaBannerBtn.addEventListener('click', () => {
+      const nat = window.MusicRemoteNative;
+      try {
+        /* 直接打开本 App 的系统通知设置页：手动开「允许通知」在国产 ROM 上最稳妥 */
+        if (typeof nat.openNotificationSettings === 'function') {
+          nat.openNotificationSettings();
+        } else if (typeof nat.requestNotificationPermission === 'function') {
+          nat.requestNotificationPermission();
+        }
+      } catch (e) { /* ignore */ }
+    });
+
+    refreshMediaBanner();
   }
 
   /* ------------------------- 键盘（桌面浏览器调试用） ------------------------- */

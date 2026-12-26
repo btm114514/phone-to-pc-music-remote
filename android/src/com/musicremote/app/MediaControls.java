@@ -78,6 +78,7 @@ public class MediaControls {
     private float rate = 1f;
     private String artKey = "";
     private Bitmap art = null;
+    private String lastError = ""; /* 最近一次 notify 失败的原因，供网页上的诊断提示使用 */
 
     /** 通知栏上的三个按钮（上一首 / 播放暂停 / 下一首）通过广播回到这里。 */
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -366,9 +367,16 @@ public class MediaControls {
 
         try {
             notificationManager.notify(NOTIF_ID, b.build());
+            lastError = "";
         } catch (Exception e) {
+            lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
             Log.w(TAG, "notify failed: " + e.getMessage());
         }
+    }
+
+    /** 最近一次 postNotification 的失败原因；成功后清空。 */
+    public String lastError() {
+        return lastError == null ? "" : lastError;
     }
 
     /* ------------------------- 封面 ------------------------- */

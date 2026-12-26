@@ -169,6 +169,20 @@ body {
   cursor: pointer;
 }
 
+/* 安卓 App：系统媒体卡片需要通知权限时的提示条（蓝色，比断线提示温和） */
+.banner.hint {
+  background: rgba(111, 139, 255, 0.12);
+  border-color: rgba(111, 139, 255, 0.28);
+  color: #cfd9ff;
+}
+
+.banner.hint .banner-btn {
+  background: rgba(111, 139, 255, 0.28);
+  color: #e8eeff;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 /* ---------------- 封面 ---------------- */
 .stage {
   display: flex;
