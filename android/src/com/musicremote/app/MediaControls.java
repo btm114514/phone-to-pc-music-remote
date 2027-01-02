@@ -27,6 +27,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -63,6 +64,14 @@ public class MediaControls {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService actions = Executors.newSingleThreadExecutor();
     private final ExecutorService artLoader = Executors.newSingleThreadExecutor();
+    private final ExecutorService poller = Executors.newSingleThreadExecutor();
+
+    private long nativePollMs = 2000;
+    private boolean pollScheduled = false;
+    private boolean pollInFlight = false;
+    private boolean pollUnsupported = false;
+    private int pollFailures = 0;
+    private String pollLog = "";
 
     private boolean destroyed = false;
     private boolean active = false; /* 系统媒体卡片是否在显示 */
@@ -141,6 +150,9 @@ public class MediaControls {
         } catch (Exception e) {
             Log.w(TAG, "register media receiver failed: " + e.getMessage());
         }
+
+        /* 原生层自己的后台轮询：不依赖网页的定时器 */
+        schedulePoll(1500);
     }
 
     /* ------------------------- 接收网页的状态 ------------------------- */
@@ -209,6 +221,95 @@ public class MediaControls {
         }
     }
 
+    /* ------------------------- 原生后台轮询 ------------------------- */
+
+    /* 网页退到后台后，WebView 的 setTimeout 会被 Chromium 限流（隐藏 5 分钟后
+       大约每分钟才醒一次），只靠 app.js 推送的话，通知栏 / 灵动岛里的歌名、
+       歌手和进度会停在旧歌上。所以原生层自己定时向电脑拉一份「媒体卡片数据」
+       （/api/media，字段和 app.js 的 pushMediaState 相同），不依赖网页是否在跑。 */
+
+    private final Runnable pollTick = new Runnable() {
+        @Override
+        public void run() {
+            pollScheduled = false;
+            if (destroyed || pollUnsupported) return;
+            startPoll();
+            schedulePoll(nativePollMs);
+        }
+    };
+
+    private void schedulePoll(long delayMs) {
+        if (destroyed || pollScheduled || pollUnsupported) return;
+        pollScheduled = true;
+        main.postDelayed(pollTick, delayMs);
+    }
+
+    private void startPoll() {
+        if (destroyed || pollInFlight || pollUnsupported) return;
+        final String base = host.baseUrl();
+        if (base == null || base.isEmpty()) return;
+        pollInFlight = true;
+        final String sid = sessionId;
+        poller.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                JSONObject payload = null;
+                int httpCode = 0;
+                try {
+                    String q = base + "api/media?force=1";
+                    if (sid != null && !sid.isEmpty()) q += "&session=" + URLEncoder.encode(sid, "UTF-8");
+                    conn = (HttpURLConnection) new URL(q).openConnection();
+                    conn.setConnectTimeout(4000);
+                    conn.setReadTimeout(6000);
+                    conn.setRequestMethod("GET");
+                    httpCode = conn.getResponseCode();
+                    if (httpCode == 200) {
+                        InputStream in = conn.getInputStream();
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                        in.close();
+                        JSONObject body = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+                        if (body.optBoolean("ok", false)) payload = body.optJSONObject("data");
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "media poll failed: " + e.getMessage());
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+                final JSONObject result = payload;
+                final int code = httpCode;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        pollInFlight = false;
+                        if (destroyed) return;
+                        if (result != null) {
+                            pollFailures = 0;
+                            String sig = result.optString("title") + "|" + result.optString("artist")
+                                    + "|" + result.optBoolean("playing") + "|" + result.optBoolean("active");
+                            if (!sig.equals(pollLog)) {
+                                pollLog = sig;
+                                Log.i(TAG, "media poll -> " + sig);
+                            }
+                            handleState(result);
+                            return;
+                        }
+                        /* 电脑端还是旧版本（没有 /api/media）：停掉原生轮询，继续用网页推送 */
+                        if (code == 404) {
+                            pollUnsupported = true;
+                            return;
+                        }
+                        pollFailures += 1;
+                        if (pollFailures >= 2) hide();
+                    }
+                });
+            }
+        });
+    }
+
     /* ------------------------- 系统控件 -> 电脑 ------------------------- */
 
     private void handleCommand(String cmd) {
@@ -259,7 +360,10 @@ public class MediaControls {
                     main.post(new Runnable() {
                         @Override
                         public void run() {
-                            if (!destroyed) host.requestMediaRefresh();
+                            if (!destroyed) {
+                                host.requestMediaRefresh();
+                                startPoll();
+                            }
                         }
                     });
                 }
@@ -452,5 +556,6 @@ public class MediaControls {
         }
         actions.shutdownNow();
         artLoader.shutdownNow();
+        poller.shutdownNow();
     }
 }

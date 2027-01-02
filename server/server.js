@@ -23,7 +23,7 @@ const ROOT = __dirname;
 const netease = require('./netease.js');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const AGENT_SCRIPT = path.join(ROOT, 'agent.ps1');
-const VERSION = '1.4.1';
+const VERSION = '1.4.2';
 const EXPLICIT_PORT = process.env.MR_PORT || process.argv[2] || 0;
 const START_PORT = Number(EXPLICIT_PORT || 8080);
 const DISCOVERY_PORT = Number(process.env.MR_DISCOVERY_PORT || 8099);
@@ -828,6 +828,57 @@ async function handleStatus(req, res, url) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* 安卓原生层后台轮询用的「媒体卡片数据」                                */
+/*                                                                    */
+/* 手机 App 退到后台后，WebView 里的 setTimeout 会被 Chromium 限流       */
+/* （隐藏 5 分钟后大约每分钟才醒一次），只靠网页推送的话通知栏 / 灵动岛   */
+/* 的歌名、歌手、进度会停在旧歌上。所以原生层（MediaControls）自己定时来   */
+/* 拉这份整理好的数据。字段与 app.js 的 pushMediaState() 完全一致。      */
+/* ------------------------------------------------------------------ */
+
+function hasTrackInfo(data) {
+  if (!data || !data.hasSession) return false;
+  if (typeof data.hasTrack === 'boolean') return data.hasTrack;
+  return !!String(data.title || '').trim();
+}
+
+function buildMediaPayload(data, sessionHint) {
+  const has = hasTrackInfo(data);
+  const artist = has
+    ? ([data.artist, data.album].filter(Boolean).join(' · ') || data.appName || '')
+    : '在电脑上打开音乐即可开始遥控';
+  return {
+    active: has,
+    connected: true,
+    title: has ? (data.title || '未知曲目') : '未在播放',
+    artist: artist,
+    appName: data.appName || '',
+    pcName: data.pcName || '',
+    playing: has && data.status === 'playing',
+    durationMs: Number(data.durationMs) || 0,
+    positionMs: Number(data.positionMs) || 0,
+    rate: Number(data.rate) || 1,
+    artKey: has ? (data.artKey || '') : '',
+    artUrl: has && data.artKey
+      ? '/api/art?key=' + encodeURIComponent(data.artKey) + '&session=' + encodeURIComponent(data.sessionId || '')
+      : '',
+    sessionId: sessionHint || data.sessionId || '',
+  };
+}
+
+async function handleMedia(req, res, url) {
+  const sessionId = url.searchParams.get('session') || '';
+  try {
+    const data = await getStatus(true, sessionId);
+    sendJson(res, 200, { ok: true, data: buildMediaPayload(data, sessionId) });
+  } catch (err) {
+    const code = err.code || 'AGENT_ERROR';
+    const statusCode = code === 'AGENT_OFFLINE' || code === 'AGENT_TIMEOUT' ? 503 : 500;
+    sendJson(res, statusCode, { ok: false, code });
+  }
+}
+
 async function handleArt(res, url) {
   const key = url.searchParams.get('key') || '';
   let entry = key ? artCache.get(key) : null;
@@ -935,6 +986,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname.startsWith('/api/')) {
     if (pathname === '/api/status' && req.method === 'GET') return handleStatus(req, res, url);
+    if (pathname === '/api/media' && req.method === 'GET') return handleMedia(req, res, url);
     if (pathname === '/api/action' && req.method === 'POST') return handleAction(req, res);
     if (pathname === '/api/art' && req.method === 'GET') return handleArt(res, url);
     if (pathname === '/api/netease/mode') return handleNeteaseMode(req, res);

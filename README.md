@@ -12,15 +12,15 @@
 
 ## 效果
 
-- 电脑端（v1.3.0 起）：双击 `dist\MusicRemote.exe`，出现**带界面的桌面程序**——自动启动服务、显示手机访问地址和正在播放的歌，可一键复制地址、一键打开网页；关闭窗口后藏到系统托盘继续运行（不再有碍事的黑窗口）。v1.4.0 起，启动工具时会自动让网易云音乐带上调试端口（见第四节）；v1.4.1 起，**即使某些版本的网易云没有向 Windows 注册播放会话，也能从它自己的界面读出歌名/歌手/进度并控制播放**（见第四节「不注册 SMTC 的网易云版本」）
+- 电脑端（v1.3.0 起）：双击 `dist\MusicRemote.exe`，出现**带界面的桌面程序**——自动启动服务、显示手机访问地址和正在播放的歌，可一键复制地址、一键打开网页；关闭窗口后藏到系统托盘继续运行（不再有碍事的黑窗口）。v1.4.0 起，启动工具时会自动让网易云音乐带上调试端口（见第四节）；v1.4.1 起，**即使某些版本的网易云没有向 Windows 注册播放会话，也能从它自己的界面读出歌名/歌手/进度并控制播放**（见第四节「不注册 SMTC 的网易云版本」）；v1.4.2 起，安卓 App 的媒体卡片数据改由原生层直接向电脑拉取（每 2 秒），退到后台也能跟着切歌更新歌名、歌手与进度（见第四节「安卓媒体卡片实时更新」）
 - 也仍可沿用命令行：双击 `server\start.bat`，控制台打印出手机访问地址
-- 手机端：浏览器打开该地址（或安装 `music-remote-1.2.0.apk`），即刻出现遥控界面
+- 手机端：浏览器打开该地址（或安装 `music-remote-1.2.1.apk`），即刻出现遥控界面
 - 安卓 App（v1.1.0 起）：把电脑上的播放状态同步到**系统媒体控制中心**——通知栏、锁屏、控制中心的媒体卡片，以及蓝牙耳机按键都能 播放 / 暂停、上一首、下一首
 - 支持电脑上**任何接入 Windows 媒体控制（SMTC）的播放器**：网易云音乐、QQ 音乐、酷狗、Spotify、Groove、PotPlayer、Chrome / Edge 里的网页音乐等
 
-**安卓安装包**：[下载 music-remote-1.2.0.apk](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.2.0/music-remote-1.2.0.apk)（74 KB）· 全部版本见 [Releases](https://github.com/btm114514/phone-to-pc-music-remote/releases)
+**安卓安装包**：[下载 music-remote-1.2.1.apk](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.4.2/music-remote-1.2.1.apk)（约 78 KB）· 全部版本见 [Releases](https://github.com/btm114514/phone-to-pc-music-remote/releases)
 
-**电脑桌面程序（v1.4.1 起）**：[下载 MusicRemote.exe](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.4.1/MusicRemote.exe)（约 34 MB，单文件，已内置 Node.js 运行时，无需另装）
+**电脑桌面程序（v1.4.2 最新）**：[下载 MusicRemote.exe](https://github.com/btm114514/phone-to-pc-music-remote/releases/download/v1.4.2/MusicRemote.exe)（约 34 MB，单文件，已内置 Node.js 运行时，无需另装）
 
 > 整个目录可以随意搬走，放在含中文的路径下也能正常构建 APK（构建脚本会自动换到英文临时目录）。
 
@@ -53,7 +53,7 @@
 │  ├─ src/                      Java 源码（连接页 + 遥控 WebView）
 │  ├─ res/                      布局、样式、图标
 │  ├─ build.ps1                 手工构建 APK 的脚本（不需要 Gradle / Android Studio）
-│  └─ dist/music-remote-1.2.0.apk   已构建好的安装包
+│  └─ dist/music-remote-1.2.1.apk   已构建好的安装包
 ├─ gui/                         电脑桌面程序源码（C# WinForms，v1.3.0 起）
 │  ├─ Program.cs                入口：解压运行时、单实例、启动主窗体
 │  ├─ MainForm.cs               主界面（全部自绘）+ 系统托盘 + 服务生命周期
@@ -139,7 +139,7 @@
 
 ### 方式 B：安装安卓 App
 
-1. 把 `android\dist\music-remote-1.2.0.apk` 传到手机上（微信/QQ 传文件、数据线、或电脑上开个共享都行）。
+1. 把 `android\dist\music-remote-1.2.1.apk` 传到手机上（微信/QQ 传文件、数据线、或电脑上开个共享都行）。
 2. 点击安装，系统提示「未知来源」时选择允许。
 3. 打开 App：
    - 会自动在局域网里搜索电脑（约 1~2 秒）；
@@ -237,6 +237,18 @@ App 把网页装进了 WebView 外壳，功能与浏览器方式一致，另外�
 
 ---
 
+### 安卓媒体卡片实时更新（v1.4.2 / 安卓 1.2.1 起）
+
+以前 App 退到后台几分钟后，通知栏 / 锁屏 / 灵动岛上的歌名、歌手和进度会停在旧歌上：网页里的定时器被 Android WebView（Chromium）限流（页面隐藏 5 分钟后大约每分钟才醒一次），`app.js` 的 `pushMediaState()` 推不动。
+
+v1.4.2 起电脑端服务多了一个给原生层用的接口 `GET /api/media?force=1&session=<会话>`：它返回和网页 `pushMediaState()` 完全相同的字段（`active / title / artist / appName / pcName / playing / durationMs / positionMs / rate / artKey / artUrl / sessionId`），数据来自强制刷新的 `/api/status`。
+
+安卓 App（1.2.1）的 `MediaControls` 原生层自己开了一个单线程轮询器：启动后每 2 秒拉一次 `/api/media`，据此更新通知与 MediaSession 的元数据 / 播放状态，不再依赖 WebView 的定时器；用户点通知上的按钮后会立刻再拉一次。旧版电脑端没有这个接口（404）时，App 自动停掉原生轮询、退回原来的网页推送，不会影响使用；连续 2 次请求失败则先隐藏媒体卡片，恢复后再显示。
+
+实测（Android 15 模拟器）：App 退到后台后切歌，logcat 里出现 `media poll -> 新歌名|歌手|true|true`，`dumpsys media_session` 的 metadata 与通知栏媒体卡都跟着变了。
+
+---
+
 ## 五、已知限制
 
 - **不启用增强时**，网易云音乐的进度条会隐藏、随机/循环按钮为灰色（因为 SMTC 拿不到这些信息）；启用第四节的方式后全部可用。
@@ -261,6 +273,10 @@ App 把网页装进了 WebView 外壳，功能与浏览器方式一致，另外�
 - 播放器需要支持 Windows 媒体控制。老版本播放器（如千千静听、部分旧版 Foobar2000）不支持，可用 `Win + N` 面板验证：按音量键弹出的媒体面板里能看到该播放器即可。
 - 网易云音乐开着但播放列表里没有音乐（没有加载任何曲目）时也会这样：在网易云里播放任意一首歌，或先点开一个歌单让播放列表有内容，再回来查看。
 - v1.4.1 起，对于「正在播放却不注册 SMTC 会话」的新版网易云会自动改从它自己的页面读取并控制；若仍显示未在播放，请看第四节「不注册 SMTC 的网易云版本」确认调试端口是否可用。
+
+**安卓媒体卡片（通知栏 / 灵动岛）歌名不更新、停在上一首**
+- 升级到 v1.4.2 电脑端 + 安卓 App 1.2.1：旧版 App 靠网页定时器推送，退到后台几分钟后会被系统限流；新版由原生层每 2 秒向电脑拉一次数据。
+- 若一直不变，先确认电脑端服务版本 ≥ 1.4.2（/api/health 里的 ersion），再确认手机与电脑仍在同一 Wi-Fi、App 的通知/媒体卡片权限没有被系统收回。
 
 **自动发现找不到电脑**
 - 直接手动输入地址，绕过发现；
@@ -370,7 +386,7 @@ Windows 媒体控制（SMTC）+ 系统音量      网易云音乐 CEF 渲染进�
 | `tools/sdk/`、`tools/cache/` | 约 350 MB 的 Google 官方构建工具与下载缓存，按 `tools/SDK.md` 自行下载即可。 |
 | `android/build/`、`android/dist/*.idsig`、`server/.port`、`*.log` | 构建中间产物与运行时状态。 |
 
-已包含的 `android/dist/music-remote-1.2.0.apk` 是用测试密钥签的，可直接装到手机上试玩，但不适合长期分发。
+已包含的 `android/dist/music-remote-1.2.1.apk` 是用测试密钥签的，可直接装到手机上试玩，但不适合长期分发。
 
 > 本项目与网易云音乐、腾讯等公司无关，仅通过 Windows 系统媒体控制（SMTC）和本机调试端口操作播放器，不含任何破解或绕过付费的功能。
 
