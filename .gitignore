@@ -23,6 +23,9 @@ android/keystore/
 tools/sdk/
 tools/cache/
 
+# ---- 本地会话存档（含本机路径与内部工具记录，不上传公开仓库）----
+docs/session-archive-49ca13e8.md
+
 # ---- 系统垃圾 ----
 Thumbs.db
 desktop.ini
